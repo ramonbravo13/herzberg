@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
-import { Send, Loader2, Bot, LogOut } from 'lucide-react';
+import { Send, Loader2, Bot, LogOut, CheckCircle2 } from 'lucide-react';
 import { startInterviewChat, sendMessageToBot } from '../gemini';
+import { saveDraft, clearDraft } from '../utils/draftStorage';
 
 const MANDATORY_VARS = [
   "logro_1", "logro_2", "logro_3", 
@@ -19,8 +20,8 @@ const MANDATORY_VARS = [
   "satisfaccion_global", "compromiso", "permanencia", "enps"
 ];
 
-export default function Chat({ onComplete, onExit, organizationName, expectedHeadcount = 1 }) {
-  const [messages, setMessages] = useState([]);
+export default function Chat({ onComplete, onExit, organizationName, expectedHeadcount = 1, token, initialMessages = null }) {
+  const [messages, setMessages] = useState(initialMessages || []);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -32,7 +33,7 @@ export default function Chat({ onComplete, onExit, organizationName, expectedHea
   };
 
   const handleExit = () => {
-    if (window.confirm("¿Estás seguro de que deseas salir? Como no se ha completado la totalidad de las preguntas, no se guardarán tus respuestas.")) {
+    if (window.confirm("¿Deseas pausar y salir? Tu progreso se mantendrá guardado en este dispositivo para que puedas retomarlo cuando gustes.")) {
       if (onExit) onExit();
     }
   };
@@ -48,12 +49,22 @@ export default function Chat({ onComplete, onExit, organizationName, expectedHea
   }, [loading]);
 
   useEffect(() => {
+    // If we have an existing draft restored, don't re-initialize
+    if (initialMessages && initialMessages.length > 0) {
+      setMessages(initialMessages);
+      return;
+    }
+
     // Start chat on mount
     const initChat = async () => {
       setLoading(true);
       try {
         const text = await startInterviewChat(organizationName, expectedHeadcount);
-        setMessages([{ role: 'model', text }]);
+        const firstMessage = [{ role: 'model', text }];
+        setMessages(firstMessage);
+        if (token) {
+          saveDraft(token, firstMessage);
+        }
       } catch (err) {
         setError(err.message || "Error al iniciar el chat");
       } finally {
@@ -62,6 +73,13 @@ export default function Chat({ onComplete, onExit, organizationName, expectedHea
     };
     initChat();
   }, []);
+
+  // Auto-save messages to local draft whenever messages update
+  useEffect(() => {
+    if (token && messages.length > 0) {
+      saveDraft(token, messages);
+    }
+  }, [messages, token]);
 
   const handleSend = async (e) => {
     e.preventDefault();
@@ -94,6 +112,7 @@ export default function Chat({ onComplete, onExit, organizationName, expectedHea
                 const missingVars = MANDATORY_VARS.filter(v => parsed.respuestas && parsed.respuestas[v] === undefined);
                 
                 if (missingVars.length === 0 && parsed.diagnostico) {
+                  if (token) clearDraft(token);
                   onComplete(parsed);
                   return; // Success!
                 } else {
@@ -142,7 +161,14 @@ export default function Chat({ onComplete, onExit, organizationName, expectedHea
             <Bot size={24} />
           </div>
           <div>
-            <h2 className="font-semibold text-lg leading-tight">Asistente Herzberg</h2>
+            <div className="flex items-center gap-2">
+              <h2 className="font-semibold text-lg leading-tight">Asistente Herzberg</h2>
+              <span className="inline-flex items-center gap-1 text-[11px] font-normal bg-white/20 px-2 py-0.5 rounded-full text-white/95">
+                <CheckCircle2 size={12} className="text-emerald-300 shrink-0" />
+                <span className="hidden sm:inline">Auto-guardado activo</span>
+                <span className="sm:hidden">Guardado</span>
+              </span>
+            </div>
             <p className="text-sm text-primary-100 opacity-90">Evaluación de Experiencia del Empleado</p>
           </div>
         </div>
